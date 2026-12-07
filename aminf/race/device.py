@@ -98,6 +98,7 @@ class RaceMouse(Mouse):
         # Mouse settings travel through the dongle's relay when on 2.4G.
         self.target = DEV_RELAY if has_dongle else DEV_LOCAL
         self._reader = codec.FrameReader()
+        self._drains = True       # False once the device never ran dry
 
     # -- discovery ---------------------------------------------------------
 
@@ -177,15 +178,20 @@ class RaceMouse(Mouse):
         answer to a battery read. Anything queued before a command is sent
         cannot be its answer, so it is read off and dropped first.
         """
+        self._reader.reset()
+        if not self._drains:
+            return
         try:
             for _ in range(self.DRAIN_MAX):
                 report = self.dev.get_feature(codec.REPORT_ID,
                                               codec.PAYLOAD_LEN + 1)
                 if len(report) < 2 or report[1] == 0:
-                    break
+                    return
         except OSError as exc:
             raise self._lost(exc) from exc
-        self._reader.reset()
+        # It never ran dry: a device that does not answer an idle read with
+        # an empty report. Don't spend the limit on every command.
+        self._drains = False
 
     def _lost(self, exc):
         """The HID call itself failed: the device was unplugged or the

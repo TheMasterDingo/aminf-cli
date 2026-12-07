@@ -281,3 +281,23 @@ def test_the_queue_is_emptied_before_asking(r2):
     queue_on_the_dongle(r2[1], QUEUED)
     r2[0].profile()
     assert r2[1]._queue == []                                 # nothing left over for the next request
+
+
+def test_a_device_that_never_reports_empty_is_drained_once_not_per_command(r2):
+    """No such device has been seen. If one hands out its last report again
+    instead of an empty one, the drain must not cost its upper limit on
+    every command."""
+    mouse, fake = r2
+    handle, reads = mouse.dev, [0]
+    stale = (bytes([0x14, 18, 0x00]) + QUEUED[13:31]).ljust(62, b"\0")
+
+    def never_empty(report_id, length):
+        reads[0] += 1
+        return fake._queue.pop(0) if fake._queue else stale
+
+    handle.get_feature = never_empty
+    assert mouse.read("dongle_light")["brightness"] == 203
+    first = reads[0]
+    assert first >= mouse.DRAIN_MAX                 # the one full drain
+    assert mouse.read("dongle_light")["brightness"] == 203
+    assert reads[0] - first < 20                    # no second one
