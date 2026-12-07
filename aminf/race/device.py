@@ -87,6 +87,7 @@ class RaceMouse(Mouse):
     VERIFY_DELAY = 0.1      # between read-backs after a write
     VERIFY_TRIES = 3
     POLL = 0.02             # between polls while the device is still busy
+    DRAIN_MAX = 512         # queued reports dropped before a command (30 KB)
 
     def __init__(self, handle, model, has_dongle, dry_run=False):
         self.dev = handle
@@ -159,11 +160,32 @@ class RaceMouse(Mouse):
             print(f"  would send dev={device_id:#04x} cmd={cmd:#06x} "
                   f"{frame[:20].hex(' ')} ...")
             return False
+        self._drain()
         try:
             self.dev.send_feature(bytes([codec.REPORT_ID]) + frame)
         except OSError as exc:
             raise self._lost(exc) from exc
         return True
+
+    def _drain(self):
+        """Throw away whatever the device has queued before a new command.
+
+        The .100R2's dongle queues frames nobody asked for: a notice each
+        time the mouse falls asleep or wakes, and a battery report when it
+        comes back. They are handed out, oldest first, before the answer to
+        the next command, and a queued battery report looks exactly like the
+        answer to a battery read. Anything queued before a command is sent
+        cannot be its answer, so it is read off and dropped first.
+        """
+        try:
+            for _ in range(self.DRAIN_MAX):
+                report = self.dev.get_feature(codec.REPORT_ID,
+                                              codec.PAYLOAD_LEN + 1)
+                if len(report) < 2 or report[1] == 0:
+                    break
+        except OSError as exc:
+            raise self._lost(exc) from exc
+        self._reader.reset()
 
     def _lost(self, exc):
         """The HID call itself failed: the device was unplugged or the

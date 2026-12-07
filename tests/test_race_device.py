@@ -243,3 +243,41 @@ def test_dongle_light_values_from_the_command_line_are_checked(r2):
         r2[0].write("dongle_light", {"brightness": 0})
     assert r2[0].write("dongle_light", {"speed": 20, "brightness": 255}) == {"speed": 20, "brightness": 255}
     assert r2[1].sent_data(12301)[11:13] == bytes([100, 255])
+
+
+# The .100R2's dongle queues frames nobody asked for -- a notice each time
+# the mouse falls asleep or wakes, and a battery report when it comes back --
+# and hands them out before the answer to the next question. Bytes below are
+# what the owner's dongle had queued after nine quiet minutes (2026-12-07).
+
+QUEUED = bytes.fromhex(
+    "055b0900cf3000004f6401ff00"                # a battery report (79 %), unasked
+    "055d0e00b12c000600000132ee60272e8001"      # notice 11441, byte 2 = 0: link to the mouse down
+    "055d0e00b12c000601000132ee60272e8001"      # notice 11441, byte 2 = 1: link up again
+    "055b0900cf3000004f6401ff00")               # another battery report
+
+
+def queue_on_the_dongle(fake, data):
+    """Put raw bytes in the dongle's queue the way it packs them: up to 59
+    per report, frames running on across reports."""
+    for i in range(0, len(data), 59):
+        chunk = data[i:i + 59]
+        fake._queue.append((bytes([0x14, len(chunk), 0x80]) + chunk).ljust(62, b"\0"))
+
+
+def test_an_old_battery_report_in_the_queue_is_not_the_answer(r2):
+    stale = bytes.fromhex("055b0900cf3000002a6401ff00")       # 42 %, from hours ago
+    queue_on_the_dongle(r2[1], stale)
+    assert r2[0].battery()["percent"] == 58                   # what the mouse says now
+
+
+def test_a_long_queue_does_not_hide_the_dongle_light(r2):
+    queue_on_the_dongle(r2[1], QUEUED * 30)                   # hours of sleep/wake notices
+    assert r2[0].read("dongle_light")["brightness"] == 203
+    assert r2[0].battery()["percent"] == 58
+
+
+def test_the_queue_is_emptied_before_asking(r2):
+    queue_on_the_dongle(r2[1], QUEUED)
+    r2[0].profile()
+    assert r2[1]._queue == []                                 # nothing left over for the next request
