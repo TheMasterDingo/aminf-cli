@@ -399,6 +399,11 @@ against simulated mice seeded with those captures.
 
 ## Changes
 
+**3.1.1** — .100R2 on its dongle: after the mouse had been idle for a
+while, `status` could show an old battery percentage. The dongle keeps
+reports from earlier and hands them out first; they are now dropped before
+each command.
+
 **3.1.0** — `aminf light set` and `aminf mouse-light set` change several
 light settings in one command and one write (`--color --brightness --speed
 --effect --on/--off`). On the .97 and .100R2 the dongle's second and third
